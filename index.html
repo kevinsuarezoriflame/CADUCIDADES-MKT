@@ -80,35 +80,45 @@ function reset(doRender=true){$('search').value='';for(const k of FILTER_KEYS){f
 $('search').addEventListener('input',filtersChanged);$('pageSize').addEventListener('change',()=>{page=0;render()});$('clear').onclick=()=>reset();$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};$('hideCharts').onclick=()=>{$('main').classList.toggle('full');$('hideCharts').textContent=$('main').classList.contains('full')?'Mostrar gráficos':'⛶ Ampliar matriz'};
 
 const MKT_REPORT_URL='https://kevinsuarezoriflame.github.io/CADUCIDADES-MKT/';
-function reportMkt(all,baseDate,orderDate,asOf){
+function reportMkt(all,baseDate,orderDate,asOf,catalogs=data.catalogs){
  const list=all.filter(r=>['expired','blocked','urgent','preventive'].includes(r.st)).sort((a,b)=>a.days-b.days||String(a.c).localeCompare(String(b.c),'es',{numeric:true}));
  const states=[['Expirados',list.filter(blocked),'#a63e47'],['Críticos',list.filter(r=>r.st==='urgent'),'#b07818'],['Preventivos',list.filter(r=>r.st==='preventive'),'#287d76']];
  const units=items=>items.reduce((n,r)=>n+(Number(r.q)||0),0);
  const summary=states.map(([label,items,color])=>'<span style="color:'+color+'"><strong>'+label+': '+fmt(unique(items))+'</strong> códigos ('+fmt(units(items))+' u.)</span>').join(' &nbsp;·&nbsp; ');
  const ref='Expirado: 0 días o menos; Crítico: 1 a 90 días; Preventivo: 91 a 275 días de vigencia comercial.';
- const intro='Adjunto el reporte actualizado de productos expirados, críticos y preventivos, considerando la política comercial de 90 días previos a su caducidad física.';
+ const intro='Adjunto el reporte actualizado de vigencia comercial, con el detalle de productos expirados, críticos y preventivos y el portafolio completo, considerando la política de 90 días previos a su caducidad física.';
  const html='<div style="font-family:Arial,sans-serif;color:#26434d;font-size:10pt;line-height:1.4"><p>Estimadas,</p><p>'+intro+'</p><p style="font-size:10pt">'+summary+'</p><p style="color:#637789;font-size:9pt">Referencia: '+ref+'</p><p>Para mayor detalle y seguimiento, pueden visualizar la información actualizada en <a href="'+MKT_REPORT_URL+'" style="color:#078d85">MKT Expiration Control Ecuador</a>.</p></div>';
  const plain=['Estimadas,',intro,states.map(([label,items])=>label+': '+fmt(unique(items))+' códigos ('+fmt(units(items))+' u.)').join(' · '),'Referencia: '+ref,'Para mayor detalle y seguimiento: '+MKT_REPORT_URL].join('\n\n');
- const headers=['Código','Descripción','Unidades','Caducidad física','Límite de comercialización','Días restantes','Estado'];
+ const headers=['Código','Descripción','Stock original','Costo unitario','Costo total','Caducidad física','Límite de comercialización','Días restantes de venta','Estado',...catalogs.map(c=>'FRC '+c)];
  const excelDate=iso=>iso?Math.round(Date.parse(iso+'T00:00:00Z')/86400000)+25569:null;
- const details=[headers,...list.map(r=>[String(r.c??''),r.n??'',Number(r.q)||0,excelDate(r.expiry),excelDate(r.limit),r.days-90,statusText[r.st]])];
- const overview=[['Reporte de vigencia comercial – Ecuador'],['Fecha de reporte',excelDate(asOf)],[],['Estado','Códigos únicos','Registros','Unidades'],...states.map(([name,items])=>[name,unique(items),items.length,units(items)]),['Total (códigos únicos sin duplicar)',unique(list),list.length,units(list)],[],['Referencia'],['Expirado','0 días o menos'],['Crítico','1 a 90 días'],['Preventivo','91 a 275 días'],[],['Plataforma',MKT_REPORT_URL]];
- return {html,plain,count:list.length,details,overview,asOf}
+ const mapRow=r=>[String(r.c??''),r.n??'',r.q??null,r.cost??null,r.total??null,r.expiry?excelDate(r.expiry):(r.raw||null),excelDate(r.limit),r.days==null?null:r.days-90,statusText[r.st],...catalogs.map((_,i)=>r.f?.[i]??null)];
+ const details=[headers,...list.map(mapRow)];
+ const orderedAll=all.slice().sort((a,b)=>(a.days??Infinity)-(b.days??Infinity)||String(a.c).localeCompare(String(b.c),'es',{numeric:true}));
+ const full=[headers,...orderedAll.map(mapRow)];
+ const overview=[['Reporte de vigencia comercial – Ecuador'],['Fecha de reporte',excelDate(asOf)],[],['Estado','Códigos únicos','Registros','Unidades'],...states.map(([name,items])=>[name,unique(items),items.length,units(items)]),['Total estados del correo',unique(list),list.length,units(list)],['Portafolio completo',unique(all),all.length,units(all)],[],['Referencia'],['Expirado','0 días o menos'],['Crítico','1 a 90 días'],['Preventivo','91 a 275 días'],['Saludable','Más de 275 días'],[],['Plataforma',MKT_REPORT_URL]];
+ return {html,plain,count:list.length,details,full,overview,asOf}
 }
 function buildMktWorkbook(X,report){
- const wb=X.utils.book_new(),summary=X.utils.aoa_to_sheet(report.overview),detail=X.utils.aoa_to_sheet(report.details);
- summary['!cols']=[{wch:40},{wch:55},{wch:14},{wch:15}];summary['!merges']=[X.utils.decode_range('A1:D1')];
+ const wb=X.utils.book_new(),summary=X.utils.aoa_to_sheet(report.overview);
+ summary['!cols']=[{wch:40},{wch:56},{wch:14},{wch:15}];summary['!merges']=[X.utils.decode_range('A1:D1')];
  if(summary.B2)summary.B2.z='dd/mm/yyyy';
- if(summary.B15)summary.B15.l={Target:MKT_REPORT_URL};
- detail['!cols']=[{wch:13},{wch:54},{wch:13},{wch:17},{wch:24},{wch:16},{wch:16}];
- detail['!autofilter']={ref:'A1:G'+report.details.length};
- for(let i=2;i<=report.details.length;i++){for(const col of ['D','E']){const c=detail[col+i];if(c&&c.t==='n')c.z='dd/mm/yyyy'}const q=detail['C'+i];if(q&&q.t==='n')q.z='#,##0';const days=detail['F'+i];if(days&&days.t==='n')days.z='0'}
- X.utils.book_append_sheet(wb,summary,'Resumen');X.utils.book_append_sheet(wb,detail,'Detalle MKT');return wb;
+ if(summary.B17)summary.B17.l={Target:MKT_REPORT_URL};
+ function detailSheet(values){
+  const ws=X.utils.aoa_to_sheet(values),n=values[0].length;
+  const widths=[13,54,15,16,16,17,24,18,18];ws['!cols']=Array.from({length:n},(_,i)=>({wch:widths[i]||13}));
+  ws['!autofilter']={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:values.length-1,c:n-1}})};
+  for(let r=1;r<values.length;r++)for(let c=2;c<n;c++){const cell=ws[X.utils.encode_cell({r,c})];if(!cell||cell.t!=='n')continue;if(c===5||c===6)cell.z='dd/mm/yyyy';else if(c===3||c===4)cell.z='"$"#,##0.00';else if(c===7)cell.z='0';else cell.z='#,##0'}
+  return ws;
+ }
+ X.utils.book_append_sheet(wb,summary,'Resumen');
+ X.utils.book_append_sheet(wb,detailSheet(report.details),'Expirados Criticos Preventivos');
+ X.utils.book_append_sheet(wb,detailSheet(report.full),'Portafolio completo');
+ return wb;
 }
 let lastMktReport=null;
-$('mktReportPreview').onclick=()=>{if(!adminSession)return;if(!data.base.length){$('mktReportNotice').textContent='No hay una base de caducidades disponible. Verifica la sincronización.';return}lastMktReport=reportMkt(rows(),data.baseDate,data.orderDate,isoNow());$('mktReportBody').innerHTML=lastMktReport.html;$('mktReportBody').classList.remove('hidden');$('mktReportCopy').disabled=false;$('mktReportDownload').disabled=false;$('mktReportNotice').textContent=fmt(lastMktReport.count)+' registros · '+(remoteReady?'Base disponible en sesión':'Base local: verifica que esté actualizada antes de enviar')+' · No se ha enviado ningún correo.'};
+$('mktReportPreview').onclick=()=>{if(!adminSession)return;if(!data.base.length){$('mktReportNotice').textContent='No hay una base de caducidades disponible. Verifica la sincronización.';return}lastMktReport=reportMkt(rows(),data.baseDate,data.orderDate,isoNow());$('mktReportBody').innerHTML=lastMktReport.html;$('mktReportBody').classList.remove('hidden');$('mktReportCopy').disabled=false;$('mktReportDownload').disabled=false;$('mktReportNotice').textContent=fmt(lastMktReport.count)+' registros de atención · '+fmt(lastMktReport.full.length-1)+' registros en el portafolio completo · '+(remoteReady?'Base disponible en sesión':'Base local: verifica que esté actualizada antes de enviar')+' · No se ha enviado ningún correo.'};
 $('mktReportCopy').onclick=async()=>{if(!lastMktReport||!adminSession)return;try{if(typeof ClipboardItem!=='undefined'&&navigator.clipboard?.write){await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([lastMktReport.html],{type:'text/html'}),'text/plain':new Blob([lastMktReport.plain],{type:'text/plain'})})]);$('mktReportNotice').textContent='Correo copiado. Pégalo en un mensaje nuevo de Outlook.'}else{await navigator.clipboard.writeText(lastMktReport.plain);$('mktReportNotice').textContent='Texto copiado. Pégalo en Outlook.'}}catch{$('mktReportNotice').textContent='No se pudo copiar. Descarga el reporte HTML.'}};
-$('mktReportDownload').onclick=async()=>{if(!lastMktReport||!adminSession)return;const report=lastMktReport,btn=$('mktReportDownload');btn.disabled=true;try{const X=await xlsx();if(!adminSession||lastMktReport!==report)return;X.writeFile(buildMktWorkbook(X,report),'Reporte_MKT_'+report.asOf+'.xlsx');$('mktReportNotice').textContent='Excel descargado. Adjúntalo al correo en Outlook junto con el mensaje copiado.'}catch(e){$('mktReportNotice').textContent='No se pudo descargar el Excel: '+(e.message||e)+'. Vuelve a intentarlo.'}finally{if(adminSession&&lastMktReport===report)btn.disabled=false}};
+$('mktReportDownload').onclick=async()=>{if(!lastMktReport||!adminSession)return;const report=lastMktReport,btn=$('mktReportDownload');btn.disabled=true;try{const X=await xlsx();if(!adminSession||lastMktReport!==report)return;X.writeFile(buildMktWorkbook(X,report),'Reporte_MKT_'+report.asOf+'.xlsx');$('mktReportNotice').textContent='Excel descargado con todos los productos y columnas de la matriz. Adjúntalo al correo en Outlook.'}catch(e){$('mktReportNotice').textContent='No se pudo descargar el Excel: '+(e.message||e)+'. Vuelve a intentarlo.'}finally{if(adminSession&&lastMktReport===report)btn.disabled=false}};
 
 function outputRows(){let a=selected.size?currentRows.filter(r=>selected.has(r.id)):currentRows;return [['Código','Descripción','Stock original','Costo unitario','Costo total','Caducidad física','Límite de comercialización','Días restantes de venta','Estado',...data.catalogs.map(c=>'FRC '+c)],...a.map(r=>{return [r.c,r.n,r.q,r.cost,r.total,r.expiry?display(r.expiry):r.raw,display(r.limit),r.days==null?'':r.days-90,statusText[r.st],...r.f]})]}
 function safeCell(v){let s=String(v??'');return typeof v==='string'&&/^[=+\-@]/.test(s)?"'"+s:s}function download(content,name,type){const u=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}$('copy').onclick=async()=>{let t=outputRows().map(r=>r.map(v=>safeCell(v).replace(/[\t\r\n]/g,' ')).join('\t')).join('\n');try{await navigator.clipboard.writeText(t);$('copy').textContent='✓ Copiado';setTimeout(()=>$('copy').textContent='Copiar',1500)}catch{download(t,'caducidades.tsv','text/tab-separated-values')}};let xlsxPromise;function xlsx(){return window.XLSX?Promise.resolve(window.XLSX):xlsxPromise??=new Promise((resolve,reject)=>{let s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';s.onload=()=>resolve(window.XLSX);s.onerror=()=>{xlsxPromise=null;reject(Error('No se pudo cargar el lector Excel. Usa pegar desde Excel.'))};document.head.appendChild(s)})}$('export').onclick=async()=>{try{let X=await xlsx(),w=X.utils.book_new();X.utils.book_append_sheet(w,X.utils.aoa_to_sheet(outputRows()),'MKT');X.writeFile(w,'MKT_Caducidades.xlsx')}catch{download('\ufeff'+outputRows().map(r=>r.map(v=>'"'+safeCell(v).replace(/"/g,'""')+'"').join(';')).join('\r\n'),'MKT_Caducidades.csv','text/csv;charset=utf-8')}};
